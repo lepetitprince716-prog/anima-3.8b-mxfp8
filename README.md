@@ -17,32 +17,20 @@ tags:
 
 An MXFP8 copy of [lylogummy/Anima-3.8B](https://huggingface.co/lylogummy/Anima-3.8B) v1.1 for
 ComfyUI. The file is 5.6 GB instead of 8.8 GB, and on an RTX 5080 it renders about 1.25 times
-faster than the original under the settings below. It is the same bundle as the original (the
-52-block DiT plus the bundled Semantic Connector v2) with only the large DiT projections
-converted to 8-bit.
+faster than the original under the settings below.
 
 Non-commercial license. Not an official CircleStone Labs or lylogummy release.
 
-**Download:** [Hugging Face](https://huggingface.co/kefallrain/Anima-3.8B-v1.1-MXFP8) and [Civitai](https://civitai.com/models/3015129/anima-38b-v11-mxfp8). The GitHub repository holds
-the documentation, workflow, patch and bake script only, because GitHub caps release files at 2 GB.
+**Download:** [Hugging Face](https://huggingface.co/kefallrain/Anima-3.8B-v1.1-MXFP8) and [Civitai](https://civitai.com/models/3015129/anima-38b-v11-mxfp8). The GitHub repository has the
+workflow, a patch for the ComfyUI node and the conversion script.
 
 ![Samples](samples/01-library.jpg)
 
 ## What was changed
 
-- **Quantized to MXFP8:** the self-attention, cross-attention and MLP projection weights of all
-  52 DiT blocks, 520 tensors in all (`net.blocks.N.{self_attn,cross_attn}.{q,k,v,output}_proj`
-  and `net.blocks.N.mlp.layer1/2`). MXFP8 stores each value as FP8 E4M3 and keeps one E8M0
-  scale per 32 values. The scales are stored as uint8 bytes, which is what ComfyUI's
-  memory-mapped loader reads.
-- **Unchanged (bf16):** `x_embedder`, `t_embedder`, `final_layer`, all norms, the adaLN
-  modulation layers, `llm_adapter`, and the Semantic Connector v2 (`net.anima_v2_connector.*`,
-  190 tensors). The upstream metadata is kept, so the `anima.3-8B-v2` loader lists the file.
-
-| File | Bytes | SHA-256 |
-|---|---|---|
-| `Anima-3.8B-v1.1-mxfp8.safetensors` (this release) | 5,640,037,822 | `8ada9bc806fc65ebe81519a5696bc18329eb841d0bdf66fb5cc234114f02b940` |
-| `difussion_models/Anima-3.8B-v1.1.safetensors` (source, upstream) | 8,809,227,318 | `4a458d26b21efa350073422f756d521b4397d9ca5964da4dc6bd9ae258a29629` |
+Only the attention and MLP weights of the 52 transformer blocks are 8-bit. Everything else,
+including the bundled Semantic Connector v2, stays in bf16. The usual `anima.3-8B-v2` loader lists
+the file.
 
 ## Requirements
 
@@ -59,13 +47,9 @@ the documentation, workflow, patch and bake script only, because GitHub caps rel
 ### Patch for the ComfyUI node
 
 At commit `381c13a`, the `anima.3-8B-v2` loader fails on this checkpoint with
-`AttributeError: 'Linear' object has no attribute 'weight'`. ComfyUI builds models stored in its
-per-layer quantized format with mixed-precision operations, whose Linear layers get their weights
-only when the state dict is loaded, and the node tries to initialize those weights before that.
-The patch in
+`AttributeError: 'Linear' object has no attribute 'weight'`. Apply
 [`patches/comfyui-anima-3-8B-quantized-loader.diff`](patches/comfyui-anima-3-8B-quantized-loader.diff)
-makes the node skip that initialization, as it already does for lazily loaded weights. For the
-unquantized checkpoint the patched check gives the same result as before.
+to fix it. The original checkpoint loads the same as before.
 
 ```bash
 cd ComfyUI/custom_nodes/comfyui-anima-3-8B
@@ -78,8 +62,9 @@ Restart ComfyUI afterwards.
 
 1. Put `Anima-3.8B-v1.1-mxfp8.safetensors` in `ComfyUI/models/diffusion_models/`.
 2. Install and patch the custom node as above, then restart ComfyUI.
-3. Load [`workflows/anima-3.8b-v1.1-mxfp8.json`](workflows/anima-3.8b-v1.1-mxfp8.json). It is the
-   upstream `workflow_1.1.json` reduced to core nodes plus the two `anima.3-8B-v2` nodes.
+3. Load [`workflows/anima-3.8b-v1.1-mxfp8.json`](workflows/anima-3.8b-v1.1-mxfp8.json). It is a
+   shorter version of the upstream `workflow_1.1.json` and uses only core nodes and the custom node
+   above.
 
 The samples use 832×1216, 28 steps, CFG 7, `res_multistep` with the `beta` scheduler, no LoRA.
 The upstream card recommends about one megapixel, CFG 4 to 7 and 28 to 50 steps.
@@ -95,10 +80,6 @@ Both files were loaded through the same `anima.3-8B-v2` workflow; only the model
 |---|---|---|
 | Anima 3.8B v1.1, original | 8.8 GB | 14.00 s |
 | Anima 3.8B v1.1, MXFP8 (this) | 5.6 GB | 11.19 s (1.25×) |
-
-With `--fast fp16_accumulation`, ComfyUI ran the original as fp16 weights with fp16
-accumulation, the fastest baseline on GeForce cards. Without that flag the original runs in
-bf16; that case was not measured here.
 
 ## Quality
 
@@ -144,6 +125,11 @@ python tools/bake_mxfp8.py --comfy /path/to/ComfyUI --require-native \
 
 It prints the SHA-256 of the source and the output. The published file was made with ComfyUI
 0.42.1 and comfy-kitchen 0.2.39 on an RTX 5080; other versions may produce different bytes.
+
+| File | SHA-256 |
+|---|---|
+| `Anima-3.8B-v1.1.safetensors` (source) | `4a458d26b21efa350073422f756d521b4397d9ca5964da4dc6bd9ae258a29629` |
+| `Anima-3.8B-v1.1-mxfp8.safetensors` | `8ada9bc806fc65ebe81519a5696bc18329eb841d0bdf66fb5cc234114f02b940` |
 
 ## License
 
